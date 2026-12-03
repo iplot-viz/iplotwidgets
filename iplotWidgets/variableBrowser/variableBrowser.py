@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from iplotDataAccess.dataSource import DataSource, DS_CODAC_TYPE
 from iplotWidgets.sizing import clamp_to_screen, scaled_px
 from iplotWidgets.variableBrowser.variableTree import VariableTree
-from iplotWidgets.variableBrowser.variableTable import VariableTable
+from iplotWidgets.variableBrowser.variableTable import COLUMNS, VariableTable
 from iplotLogging import setupLogger as setupLog
 from iplotDataAccess.appDataAccess import AppDataAccess
 
@@ -311,17 +311,17 @@ class VariableBrowser(QWidget):
         for ix in indexes:
             value = ix.get_table_variable_str()
             if not ix.has_child() and [self.get_current_source().name, value] not in data_list:
-                self.tableView.model.add_row([self.get_current_source().name, value])
+                self.tableView.model.add_row([self.get_current_source().name, value, ix.data_type])
         self.tree.clearSelection()
 
     def add_to_main_table(self):
-        dataframe = pd.DataFrame(columns=['DS', 'Variable'])
+        dataframe = pd.DataFrame(columns=COLUMNS)
         indexes = self.tree.selectedIndexes()
         indexes = [ix.internalPointer() for ix in indexes]
         for ix in indexes:
             value = ix.get_table_variable_str()
             if not ix.has_child():
-                dataframe.loc[len(dataframe)] = [self.get_current_source().name, value]
+                dataframe.loc[len(dataframe)] = [self.get_current_source().name, value, ix.data_type]
         self.tree.clearSelection()
         self.cmd_finish.emit(dataframe)
 

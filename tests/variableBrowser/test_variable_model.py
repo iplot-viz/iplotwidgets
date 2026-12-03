@@ -7,7 +7,8 @@ from PySide6.QtCore import Qt
 
 from iplotDataAccess.dataSource import DS_CODAC_TYPE, DS_CSV_TYPE
 from iplotWidgets.compat import DS_IMAS_TYPE, DS_PYUDA_TYPE
-from iplotWidgets.variableBrowser.models.mtJsonModel import (ImasVarItem,
+from iplotWidgets.variableBrowser.models.mtJsonModel import (WAVEFORM,
+                                                             ImasVarItem,
                                                              UdaVarItem,
                                                              VariableModel)
 
@@ -311,6 +312,55 @@ class CodacNestedVariableTest(unittest.TestCase):
         self.assertEqual(len(appended), 2)
         keys = sorted(c.key for c in appended)
         self.assertEqual(keys, ['NESTED_VAR/field_a', 'NESTED_VAR/field_b'])
+
+
+def _field(data_type, units='', description=''):
+    return {'type': data_type, 'units': units, 'description': description, 'dimensionality': [1]}
+
+
+# The fields the archive gives an EPICS waveform (e.g. EC-GN-P01-PMF:STAT-PREP-WF): no 'val', its arrays are read
+# through the variable itself.
+WAVEFORM_VAR_FIELDS = {
+    'secs': _field('UINT32', 'sec', 'Timestamp in sec'),
+    'nanosecs': _field('UINT32', 'nanosec', 'Timestamp in nanosec'),
+    'severity_id': _field('UINT8', description='Severity'),
+    'status_id': _field('UINT8', description='Status'),
+    'payload_len': _field('INT32', description='Signal value'),
+    'payload_offset': _field('INT64'),
+}
+
+
+class CodacWaveformTest(unittest.TestCase):
+    """An EPICS waveform is a variable to plot, not a structure: the tree stops at it and says it is a waveform,
+    instead of showing the fields the archive stores it with."""
+
+    def _model(self, var_fields):
+        model = VariableModel(data_source=_make_data_source(DS_CODAC_TYPE, var_fields))
+        self.addCleanup(model.deleteLater)
+        return model
+
+    def test_a_waveform_is_a_variable_that_says_it_is_a_waveform(self):
+        model = self._model({'WF': WAVEFORM_VAR_FIELDS})
+        model.load_document({'WF': ''})
+
+        leaf = model.root_item.children[0]
+        self.assertFalse(leaf.has_child())
+        self.assertEqual(leaf.data_type, WAVEFORM)
+        index = model.index(0, 0)
+        self.assertIn('WAVEFORM', model.data(index, Qt.ItemDataRole.DisplayRole))
+        self.assertTrue(model.flags(index) & Qt.ItemFlag.ItemIsSelectable)
+        self.assertTrue(model.flags(index) & Qt.ItemFlag.ItemIsDragEnabled)
+        self.assertEqual(leaf.get_table_variable_str(), 'WF')
+
+    def test_a_search_for_a_field_leaves_the_waveforms_out(self):
+        model = self._model({'WF': WAVEFORM_VAR_FIELDS})
+        model.load_document({'WF': ''}, field_filter='secs')
+        self.assertEqual(model.root_item.children, [])
+
+    def test_other_fields_than_those_of_a_waveform_still_make_a_nested_variable(self):
+        model = self._model({'NESTED': dict(WAVEFORM_VAR_FIELDS, extra=_field('DOUBLE'))})
+        model.load_document({'NESTED': ''})
+        self.assertEqual(model.root_item.children[0].data_type, 'nested_variable')
 
 
 class CodacEmptyFieldsTest(unittest.TestCase):
