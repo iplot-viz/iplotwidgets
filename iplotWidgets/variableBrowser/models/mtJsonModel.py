@@ -6,6 +6,11 @@ import re
 from iplotDataAccess.dataSource import DataSource, DS_CODAC_TYPE, DS_CSV_TYPE
 from iplotWidgets.compat import DS_IMAS_TYPE, DS_PYUDA_TYPE
 
+#: The data type of an EPICS waveform, whose samples are arrays: the tree shows it as a variable, not its fields.
+WAVEFORM = 'WAVEFORM'
+#: The fields the archive describes an EPICS waveform with, instead of the 'val' of a single value.
+WAVEFORM_FIELDS = frozenset({'secs', 'nanosecs', 'severity_id', 'status_id', 'payload_len', 'payload_offset'})
+
 
 class VariableModel(QAbstractItemModel):
     """ An editable model of Json data """
@@ -441,6 +446,12 @@ class UdaVarItem(VarItem):
                 child.unit = data['value']['units']
                 child.description = data['value']['description']
                 child.dimension = data['value']['dimensionality']
+            elif set(data.keys()) == WAVEFORM_FIELDS:
+                # Those fields are how the archive stores its arrays: the variable itself reads them.
+                if field_filter:
+                    to_remove.append(child)
+                    continue
+                child.data_type = WAVEFORM
             else:
                 if field_filter:
                     data = {k: v for k, v in data.items() if field_filter in k}
