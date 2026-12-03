@@ -227,6 +227,39 @@ class AddToTableTest:
         assert len(captured) == 1
         assert fast_browser.tableView.model.rowCount() == 0
 
+    @staticmethod
+    def _select_found(browser, source, fields: dict):
+        """Search a CODAC source whose variables have the fields given, and select all it finds."""
+        from PySide6.QtCore import QItemSelectionModel
+        source.source_type = DS_CODAC_TYPE
+        source.get_var_dict = lambda **kw: {name: '' for name in fields}
+        source.get_var_fields = lambda variable: fields[variable]
+        browser.type_search.setCurrentText("contains")
+        browser.searchbar.setText("VAR")
+        browser.search()
+        model = browser.tree.model()
+        for row in range(model.rowCount()):
+            browser.tree.selectionModel().select(model.index(row, 0), QItemSelectionModel.SelectionFlag.Select)
+
+    @pytest.mark.parametrize('through_the_list', [False, True])
+    def test_the_variables_added_tell_their_data_type(self, fast_browser, mock_data_source, through_the_list):
+        def _field(data_type):
+            return {'type': data_type, 'units': '', 'description': '', 'dimensionality': [1]}
+        waveform = {name: _field('INT32') for name in
+                    ('secs', 'nanosecs', 'severity_id', 'status_id', 'payload_len', 'payload_offset')}
+        captured = []
+        fast_browser.cmd_finish.connect(captured.append)
+        self._select_found(fast_browser, mock_data_source,
+                           {'VAR-WF': waveform, 'VAR-TC0': {'value': _field('DOUBLE')}})
+        if through_the_list:
+            fast_browser.add_to_table()
+            fast_browser.finish()
+        else:
+            fast_browser.add_to_main_table()
+
+        assert sorted(map(tuple, captured[0][['Variable', 'Type']].values.tolist())) == [
+            ('VAR-TC0', 'DOUBLE'), ('VAR-WF', 'WAVEFORM')]
+
 
 HMI_VARS = {
     'VAR-A:FT01': {'description': 'Coolant flow', 'units': 'm3/s', 'type': 'float'},

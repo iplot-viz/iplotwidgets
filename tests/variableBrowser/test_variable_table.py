@@ -13,8 +13,9 @@ class InitialStateTest(unittest.TestCase):
 
     def test_initial_dataframe_has_two_columns(self):
         self.assertEqual(self.model.columnCount(), 2)
+        # The data type of each variable goes with it, not shown.
         self.assertListEqual(list(self.model.dataframe.columns),
-                             ['DS', 'Variable'])
+                             ['DS', 'Variable', 'Type'])
 
     def test_initial_dataframe_is_empty(self):
         self.assertEqual(self.model.rowCount(), 0)
@@ -30,6 +31,12 @@ class AddRowTest(unittest.TestCase):
 
         self.model.add_row(['DS2', 'var2'])
         self.assertEqual(self.model.rowCount(), 2)
+
+    def test_a_row_keeps_the_data_type_given_and_none_otherwise(self):
+        self.model.add_row(['codacuda', 'WF', 'WAVEFORM'])
+        self.model.add_row(['csv', 'temperature'])
+        self.assertEqual(self.model.dataframe['Type'].tolist(), ['WAVEFORM', ''])
+        self.assertEqual(self.model.get_model_list(), [['codacuda', 'WF'], ['csv', 'temperature']])
 
     def test_added_rows_are_retrievable_via_data(self):
         self.model.add_row(['csv', 'temperature'])
@@ -112,7 +119,7 @@ class ClearModelTest(unittest.TestCase):
         model.clear_model()
 
         self.assertEqual(model.rowCount(), 0)
-        self.assertListEqual(list(model.dataframe.columns), ['DS', 'Variable'])
+        self.assertListEqual(list(model.dataframe.columns), ['DS', 'Variable', 'Type'])
 
 
 class HeaderDataTest(unittest.TestCase):
