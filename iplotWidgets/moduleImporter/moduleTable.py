@@ -1,13 +1,18 @@
 import pandas as pd
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QPalette
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex
 from PySide6.QtWidgets import QTableView, QAbstractItemView, QHeaderView, QStyledItemDelegate
 from PySide6.QtCore import Qt, Signal
 
 from typing import *
 
+from iplotWidgets.palette import blend
+from iplotWidgets.sizing import FontScaledView
 
-class ModuleTable(QTableView):
+
+class ModuleTable(FontScaledView, QTableView):
+    COLUMN_WIDTHS = {0: 100}
+
     def __init__(self):
         QTableView.__init__(self)
         self.setSelectionMode(self.selectionMode().ExtendedSelection)
@@ -15,10 +20,10 @@ class ModuleTable(QTableView):
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.horizontalHeader().setStretchLastSection(True)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setColumnWidth(0, 100)
         self.model = ModuleTableModel()
         self.setModel(self.model)
         self.setItemDelegate(CustomItemDelegate())
+        self.apply_font_metrics()
 
     def remove_selected_module(self, rows) -> List[int]:
         self.model.remove_row(rows)
@@ -41,7 +46,9 @@ class CustomItemDelegate(QStyledItemDelegate):
 
         # Change background color for the first n rows of the table
         if index.row() < option.widget.model.total_default_modules:
-            option.backgroundBrush = QColor(200, 200, 200)  # Gray background
+            # Gray, a fifth of the way to the text: (200, 200, 200) in a light palette.
+            option.backgroundBrush = blend(option.palette.color(QPalette.ColorRole.Base),
+                                           option.palette.color(QPalette.ColorRole.Text), 55 / 255)
 
 
 class ModuleTableModel(QAbstractTableModel):

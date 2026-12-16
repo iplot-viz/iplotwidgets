@@ -3,7 +3,13 @@ from PySide6 import QtGui
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QObject, Qt, QSize, QPersistentModelIndex
 import re
 
-from iplotDataAccess.dataSource import DataSource, DS_IMAS_TYPE, DS_IMASPY_TYPE, DS_CODAC_TYPE, DS_CSV_TYPE
+from iplotDataAccess.dataSource import DataSource, DS_CODAC_TYPE, DS_CSV_TYPE
+from iplotWidgets.compat import DS_IMAS_TYPE, DS_PYUDA_TYPE
+
+#: The data type of an EPICS waveform, whose samples are arrays: the tree shows it as a variable, not its fields.
+WAVEFORM = 'WAVEFORM'
+#: The fields the archive describes an EPICS waveform with, instead of the 'val' of a single value.
+WAVEFORM_FIELDS = frozenset({'secs', 'nanosecs', 'severity_id', 'status_id', 'payload_len', 'payload_offset'})
 
 
 class VariableModel(QAbstractItemModel):
@@ -15,6 +21,8 @@ class VariableModel(QAbstractItemModel):
         self.root_item = VarItem()
         self.data_source = data_source
         self.search: bool = search
+        self.synoptic: bool = False
+        self.field_filter: str = None
         self.clear()
 
     def supportedDropActions(self):
@@ -45,18 +53,31 @@ class VariableModel(QAbstractItemModel):
         document = self.data_source.get_cbs_dict()
         self.load_document(document)
 
-    def load_document(self, document: dict):
-        """Load model from a dictionary
+    def load_document(self, document: dict, field_filter: str = None, metadata: dict = None):
+        """Load model from a dictionary.
+
+        If `field_filter` is provided (CODAC field-based search), only fields whose key
+        contains the filter string are added to the tree for each variable. The filter
+        is persisted so subsequent `expand()` calls (triggered by the user unfolding a
+        variable in the tree) also apply it.
+
+        If `metadata` is provided (controls metadata server), the unit, description
+        and data type of each leaf come from it and no per-variable server lookup
+        is performed.
         """
+        self.field_filter = field_filter
+        self.synoptic = bool(metadata)
 
         self.beginResetModel()
 
-        if self.data_source.source_type == DS_IMAS_TYPE or self.data_source.source_type == DS_IMASPY_TYPE:
+        if self.data_source.source_type == DS_IMAS_TYPE:
             self.root_item = ImasVarItem.load(document)
-        elif self.data_source.source_type == DS_CODAC_TYPE or self.data_source.source_type == DS_CSV_TYPE: 
+        elif self.data_source.source_type in (DS_CODAC_TYPE, DS_CSV_TYPE, DS_PYUDA_TYPE):
             self.root_item = UdaVarItem.load(document, UdaVarItem(data_type="folder"), consulted=True)
 
-        self.root_item.check_folder(self.data_source)
+        if metadata:
+            self.root_item.apply_metadata(metadata)
+        self.root_item.check_folder(self.data_source, field_filter=field_filter)
         self.endResetModel()
 
     def expand(self, item):
@@ -71,7 +92,7 @@ class VariableModel(QAbstractItemModel):
             if data:
                 item.load(data, item, consulted=True)
 
-        item.check_folder(self.data_source)
+        item.check_folder(self.data_source, field_filter=self.field_filter)
 
     def data(self, index: Union[QModelIndex, QPersistentModelIndex], role: int = ...) -> Any:
         """Override from QAbstractItemModel
@@ -93,8 +114,10 @@ class VariableModel(QAbstractItemModel):
             if index.column() == 1:
                 return item.key
         elif role == Qt.ItemDataRole.SizeHintRole:
-            "giving size hint"
-            return QSize(1000, 20)
+            # The row must fit the application font, which the UI scale can
+            # enlarge; 20 is the usual height at the default font.
+            font_height = QtGui.QFontMetrics(QtGui.QGuiApplication.font()).height()
+            return QSize(1000, max(20, font_height + 4))
         elif role == Qt.ItemDataRole.DecorationRole:
             if item.is_folder():
                 return QtGui.QIcon(QtGui.QPixmap("iplotWidgets/iplotWidgets/variableBrowser/icons/folder.svg"))
@@ -198,6 +221,9 @@ class VarItem:
         self.description = description
         self.dimension = dimension
         self.data_type = data_type
+        # Synoptic leaves (controls metadata) carry their full metadata in
+        # the tree label itself instead of the tooltip.
+        self.synoptic = False
         self.children = []
 
     def is_folder(self) -> bool:
@@ -231,8 +257,25 @@ class VarItem:
              path: object = None, consulted: object = False) -> "VarItem":
         pass
 
-    def check_folder(self, data_source):
+    def check_folder(self, data_source, field_filter: str = None):
         pass
+
+    def apply_metadata(self, metadata: Dict):
+        """Attach externally provided metadata to the subtree.
+
+        Every item is marked consulted so neither ``check_folder`` nor a later
+        ``expand`` triggers a per-variable server lookup: the metadata source
+        is authoritative for this tree.
+        """
+        self.consulted = True
+        info = metadata.get(self.key)
+        if info and not self.has_child():
+            self.unit = info.get('units', '')
+            self.description = info.get('description', '')
+            self.data_type = info.get('type', '')
+            self.synoptic = True
+        for child in self.children:
+            child.apply_metadata(metadata)
 
     def get_folder_str(self) -> str:
         pass
@@ -257,7 +300,7 @@ class UdaVarItem(VarItem):
         return self.data_type == "folder" or self.data_type == "nested_variable"
 
     def get_table_variable_str(self) -> str:
-        if self.dimension == [1]:
+        if self.dimension == [1] or len(self.dimension)==0:
             dimension = ''
         else:
             dimension = '[' + ']['.join('0' for _ in self.dimension) + ']'
@@ -265,7 +308,9 @@ class UdaVarItem(VarItem):
         return f'{self.key}{dimension}'
 
     def get_tree_variable_str(self):
-        if self.dimension == [1]:
+        if self.synoptic:
+            return f'{self.key} [{self.unit}] {self.data_type} {self.description}'
+        if self.dimension == [1] or len(self.dimension)==0:
             dimension = ''
         else:
             dimension = '[' + ']['.join(str(v) for v in self.dimension) + ']'
@@ -369,27 +414,50 @@ class UdaVarItem(VarItem):
 
         return common_parts
 
-    def check_folder(self, data_source):
+    def check_folder(self, data_source, field_filter: str = None):
         self.consulted = True
+        # When a field filter is active, variables whose field structure does not
+        # contain it (no data, single-value leaves, or nested with no matching key)
+        # are pruned from the tree so they do not appear as empty/dead folders.
+        to_remove = []
         for child in self.children:
             if child.has_child() or child.consulted:
                 continue
             data = data_source.get_var_fields(variable=child.key)
 
             if not data:
+                if field_filter:
+                    to_remove.append(child)
                 continue
 
             if set(data.keys()) == {'status_id', 'val', 'secs', 'severity_id', 'nanosecs'}:
+                if field_filter:
+                    to_remove.append(child)
+                    continue
                 child.data_type = data['val']['type']
                 child.unit = data['val']['units']
                 child.description = data['val']['description']
                 child.dimension = data['val']['dimensionality']
             elif list(data.keys()) == ['value']:
+                if field_filter:
+                    to_remove.append(child)
+                    continue
                 child.data_type = data['value']['type']
                 child.unit = data['value']['units']
                 child.description = data['value']['description']
                 child.dimension = data['value']['dimensionality']
+            elif set(data.keys()) == WAVEFORM_FIELDS:
+                # Those fields are how the archive stores its arrays: the variable itself reads them.
+                if field_filter:
+                    to_remove.append(child)
+                    continue
+                child.data_type = WAVEFORM
             else:
+                if field_filter:
+                    data = {k: v for k, v in data.items() if field_filter in k}
+                    if not data:
+                        to_remove.append(child)
+                        continue
                 child.data_type = 'nested_variable'
                 UdaVarItem.load_nested_child(self.group_common_parts(data), child, consulted=True)
 
@@ -402,6 +470,9 @@ class UdaVarItem(VarItem):
                                                   dimension=val['dimensionality'],
                                                   data_type=val['type']
                                                   ))
+
+        if field_filter and to_remove:
+            self.children = [c for c in self.children if c not in to_remove]
 
 
 class ImasVarItem(VarItem):
