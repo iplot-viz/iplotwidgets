@@ -60,3 +60,15 @@ htmlcov/
 # IDE
 .vscode/
 .idea/
+
+# Local tool and shell dotfiles
+.claude/
+.mcp.json
+.ripgreprc
+.gitconfig
+.gitmodules
+.bashrc
+.bash_profile
+.profile
+.zshrc
+.zprofile
